@@ -11,6 +11,8 @@ deleted group by continuum interpolation.
 Only numpy is required. The model is passed in as a callable, so this works with
 any regressor.
 """
+import warnings
+
 import numpy as np
 
 __all__ = [
@@ -32,6 +34,12 @@ def correlation_length(X, wl, thresh=0.25, maxlag=40):
     from one the input is oversampled and per-wavelength deletion will understate
     every coherent band. On the mango second-derivative spectra this returns
     about 24 nm against a 3 nm grid.
+
+    Note the maxlag cap. If the correlation never falls below the threshold
+    inside it, the function warns and returns the cap, which is a lower bound
+    and not the decorrelation point. Raw absorbance needs a far larger cap than
+    a second derivative does; on this data it stays above the threshold well
+    past 300 nm, so the default cap would silently report 120 nm instead.
     """
     Xz = (X - X.mean(0)) / (X.std(0) + 1e-12)
     n = Xz.shape[1]
@@ -40,7 +48,14 @@ def correlation_length(X, wl, thresh=0.25, maxlag=40):
         corr.append(float((Xz[:, :-lag] * Xz[:, lag:]).mean()))
     corr = np.asarray(corr)
     below = np.flatnonzero(corr < thresh)
-    lag = int(below[0] + 1) if len(below) else len(corr)
+    if len(below):
+        lag = int(below[0] + 1)
+    else:
+        lag = len(corr)
+        warnings.warn(
+            f"correlation is still above {thresh} at the maxlag cap of {maxlag}; "
+            f"the returned length is a lower bound, not the decorrelation point. "
+            f"Raise maxlag.", RuntimeWarning, stacklevel=2)
     grid = float(np.median(np.diff(np.asarray(wl, float))))
     return lag, lag * grid, corr
 
@@ -67,9 +82,11 @@ def delete_continuum(X, mask):
     between the surviving values on either side, so the perturbed spectrum keeps
     the smooth shape of a real one instead of collapsing to a flat constant.
 
-    The operator degenerates at the two ends of the range, where a run has no
-    outer anchor on one side and falls back to a constant. Exclude the first and
-    last group from any analysis that ranges over groups.
+    The operator falls back to a constant wherever a deleted run reaches an end
+    of the range and has no outer anchor on that side. Exclude any group that
+    touches an end from analyses that range over groups. In the paper that is
+    the group at the lower edge only, because the windows analysed there stop
+    short of the upper end and keep an anchor on both sides.
     """
     Xp = X.copy()
     P = X.shape[1]

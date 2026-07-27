@@ -57,7 +57,7 @@ on-manifold group deletion, dry-matter percent
 ```
 
 The paper reports the same quantities for a convolutional network, where superadditivity is
-8.2 and the carbohydrate to water ratio is 8.7. That the linear model gives 8.13 on the same
+8.22 and the carbohydrate to water ratio is 8.7. That the linear model gives 8.13 on the same
 band is the point of running it here: the inflation belongs to the measurement geometry, not
 to anything a network learned. Computed on the raw input perturbation with no model fitted at
 all, it is still 7.12.
@@ -81,9 +81,16 @@ interval. If the ratio is far from one the input is oversampled, per-feature del
 understate every coherent band, and the grouping scale is already known from that same
 calculation.
 
-One caveat carried over from the paper. The continuum operator degenerates at the two ends
-of the range, where a deleted run has no outer anchor on one side and falls back to a
-constant. Exclude the first and last group from any analysis that ranges over groups.
+One caveat carried over from the paper. The continuum operator falls back to a constant
+wherever a deleted run reaches an end of the range and has no outer anchor on that side, so
+exclude any group that touches an end from analyses that range over groups. In the paper
+that is the group at the lower edge only, because the windows analysed there stop short of
+the upper end.
+
+A second one, worth checking before trusting any autocorrelation length. `correlation_length`
+caps the lag it searches. On a second derivative the correlation drops through the threshold
+well inside the default cap, but on raw absorbance it does not, and a capped search returns
+the cap rather than the answer. The function now warns when that happens.
 
 ## Scope
 
