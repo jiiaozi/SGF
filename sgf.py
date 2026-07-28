@@ -1,12 +1,15 @@
 """
 SGF: scale-matched group faithfulness for near-infrared spectra.
 
-A deletion-based faithfulness test misreports on a spectrum for two reasons.
-Neighbouring wavelengths are near-duplicate measurements, so deleting one leaves
-an intact copy next to it, and replacing a wavelength with a constant produces a
-shape no instrument could record. SGF fixes one each: it reads the group width
-from the autocorrelation of the spectra, deletes whole groups, and refills every
-deleted group by continuum interpolation.
+A deletion-based faithfulness test carries two errors on a spectrum, and they
+point in opposite directions. Neighbouring wavelengths are near-duplicate
+measurements, so deleting one leaves an intact copy next to it and the band reads
+as unimportant. Replacing a wavelength with a constant pushes the other way,
+producing a shape no instrument could record, which inflates every single-wavelength
+deletion. The two meet in the same ratio and cancel, so the reported statistic
+looks ordinary. SGF corrects one each: it reads the group width from the
+autocorrelation of the spectra, deletes whole groups, and refills every deleted
+group by continuum interpolation.
 
 Only numpy is required. The model is passed in as a callable, so this works with
 any regressor.
@@ -23,6 +26,9 @@ __all__ = [
     "single_effects",
     "superadditivity",
     "leakage",
+    "input_displacement",
+    "normalised_effect",
+    "scattered_null",
 ]
 
 
@@ -32,8 +38,12 @@ def correlation_length(X, wl, thresh=0.25, maxlag=40):
     This is the effective resolution of the measurement, and SGF uses it as the
     group width. Compare it against the sampling interval: if the ratio is far
     from one the input is oversampled and per-wavelength deletion will understate
-    every coherent band. On the mango second-derivative spectra this returns
-    about 24 nm against a 3 nm grid.
+    every coherent band.
+
+    The threshold is the one free choice here, so state it. On the mango
+    second-derivative spectra a threshold of 1/e returns 21 nm and the default of
+    0.25 returns 24 nm, against a 3 nm grid; the paper uses 24 nm throughout and
+    repeats its diagnosis from 15 to 36 nm, where the conclusion does not change.
 
     Note the maxlag cap. If the correlation never falls below the threshold
     inside it, the function warns and returns the cap, which is a lower bound
@@ -152,5 +162,57 @@ def superadditivity(predict, X, idx):
 
 
 def leakage(predict, X, idx):
-    """E(G) over the strongest single-wavelength effect inside the group."""
+    """E(G) over the strongest single-wavelength effect inside the group.
+
+    Quote it as the mean of the per-seed ratios when several models are involved.
+    The ratio of the means is a different quantity and comes out slightly lower.
+    """
     return group_effect(predict, X, idx) / float(single_effects(predict, X, idx).max())
+
+
+def input_displacement(X, idx):
+    """How far deleting this group moves the input, with no model involved.
+
+    Summed over the group per sample, then averaged over samples. Deleting a
+    group in a steep part of the spectrum displaces the input further than
+    deleting one of the same width in a flat part, so two groups of equal width
+    are not automatically comparable.
+    """
+    Xp = delete_continuum(X, _mask(X.shape[1], idx))
+    return float(np.abs((X - Xp)[:, np.asarray(idx, int)]).sum(1).mean())
+
+
+def normalised_effect(predict, X, idx):
+    """E(G) divided by the displacement its own deletion produces.
+
+    Use this, not the raw effect, whenever groups at different positions are
+    compared. The raw effect confounds how much the model relies on a region
+    with how far removing that region moves the input; dividing by the
+    displacement removes the second part. On the mango data the two chemically
+    defined windows differ by a factor of 1.46 on displacement alone, which is
+    why the ordering survives normalisation and part of the raw magnitude does not.
+    """
+    return group_effect(predict, X, idx) / input_displacement(X, idx)
+
+
+def scattered_null(predict, X, width, n_draw=30, min_gap=3, seed=0):
+    """Empirical null for superadditivity: same width, members not collinear.
+
+    Superadditivity does not equal one for independent wavelengths, because the
+    per-sample absolute values in the denominator are summed over signed
+    contributions that partly cancel in the numerator. So the reference has to be
+    measured rather than assumed, on groups of the same width under the same fill.
+
+    min_gap keeps the drawn members at least that many wavelengths apart. Without
+    it a uniform draw can return neighbours, and a "scattered" group that is
+    itself collinear inflates the null and hides the effect you are measuring.
+    """
+    rng = np.random.default_rng(seed)
+    P = X.shape[1]
+    vals = []
+    while len(vals) < n_draw:
+        g = np.sort(rng.choice(P, width, replace=False))
+        if width > 1 and np.min(np.diff(g)) < min_gap:
+            continue
+        vals.append(superadditivity(predict, X, g))
+    return float(np.mean(vals)), float(np.std(vals, ddof=1))

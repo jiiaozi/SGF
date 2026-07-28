@@ -14,7 +14,8 @@ import pandas as pd
 from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSRegression
 
-from sgf import build_groups, correlation_length, group_effect, superadditivity, leakage
+from sgf import (build_groups, correlation_length, group_effect, superadditivity, leakage,
+                 input_displacement, normalised_effect, scattered_null)
 
 CH_CORE = (900, 925)   # carbohydrate C-H third overtone, the certified core
 WATER = (958, 985)     # water O-H second overtone, the proxy a drifting calibration leans on
@@ -76,23 +77,27 @@ def main():
     sa = superadditivity(predict, Xte, core)
     lk = leakage(predict, Xte, core)
 
-    rng = np.random.default_rng(0)
-    null = [superadditivity(predict, Xte, rng.choice(len(wl), len(core), replace=False))
-            for _ in range(args.ndraw)]
-    null = float(np.mean(null))
+    # The null members are kept apart, so a "scattered" group is not itself collinear.
+    null, null_sd = scattered_null(predict, Xte, len(core), n_draw=args.ndraw)
 
     print(f"C-H core {CH_CORE[0]}-{CH_CORE[1]} nm, {len(core)} wavelengths")
-    print(f"  superadditivity  {sa:.2f}   (empirical null on scattered groups: {null:.2f}, "
-          f"so {sa / null:.0f}x)")
+    print(f"  superadditivity  {sa:.2f}   (empirical null on scattered groups: "
+          f"{null:.3f} +/- {null_sd:.3f}, so {sa / null:.0f}x)")
     print(f"  leakage          {lk:.0f}x  (the whole group against its strongest single wavelength)\n")
 
-    # Step 3: what the corrected reading says the model relies on.
-    e_core = group_effect(predict, Xte, core)
-    e_water = group_effect(predict, Xte, water)
-    print(f"on-manifold group deletion, dry-matter percent")
-    print(f"  C-H core   {e_core:.3f}")
-    print(f"  water      {e_water:.3f}")
-    print(f"  ratio      {e_core / e_water:.1f}   (carbohydrate over the water proxy)")
+    # Step 3: what the corrected reading says the model relies on. Groups at different
+    # positions are compared on the normalised effect, because deleting the two windows
+    # does not displace the input by the same amount.
+    e_core, e_water = group_effect(predict, Xte, core), group_effect(predict, Xte, water)
+    d_core, d_water = input_displacement(Xte, core), input_displacement(Xte, water)
+    n_core, n_water = normalised_effect(predict, Xte, core), normalised_effect(predict, Xte, water)
+    print("on-manifold group deletion, dry-matter percent")
+    print(f"  C-H core   raw {e_core:.3f}   displacement {d_core:.3f}   normalised {n_core:.3f}")
+    print(f"  water      raw {e_water:.3f}   displacement {d_water:.3f}   normalised {n_water:.3f}")
+    print(f"  ratio      raw {e_core / e_water:.2f}      normalised {n_core / n_water:.2f}"
+          f"   (carbohydrate over the water proxy)")
+    print(f"\ndeleting the C-H core displaces the input {d_core / d_water:.2f} times as far as "
+          f"deleting water,\nwhich is the part of the raw ratio that is not reliance.")
 
 
 if __name__ == "__main__":
